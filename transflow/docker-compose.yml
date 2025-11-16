@@ -1,0 +1,117 @@
+version: '3.8'
+
+services:
+  # ==========================================
+  # MONGODB - Banco de dados de corridas
+  # ==========================================
+  mongo:
+    image: mongo:7.0
+    container_name: transflow_mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    environment:
+      MONGO_INITDB_DATABASE: transflow_db
+    networks:
+      - transflow_network
+
+  # ==========================================
+  # REDIS - Cache de saldos
+  # ==========================================
+  redis:
+    image: redis:7.2-alpine
+    container_name: transflow_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - transflow_network
+
+  # ==========================================
+  # RABBITMQ - Sistema de mensagens
+  # ==========================================
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: transflow_rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - transflow_network
+
+  # ==========================================
+  # APP - API FastAPI
+  # ==========================================
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: transflow_api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./src:/app/src
+    environment:
+      - MONGO_HOST=mongo
+      - MONGO_PORT=27017
+      - MONGO_DB=transflow_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=guest
+      - RABBITMQ_PASS=guest
+    depends_on:
+      - mongo
+      - redis
+      - rabbitmq
+    networks:
+      - transflow_network
+    restart: on-failure
+    command: sh -c "sleep 20 && uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload"
+
+  # ==========================================
+  # CONSUMER - Processador de mensagens
+  # ==========================================
+  consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: transflow_consumer
+    volumes:
+      - ./src:/app/src
+    environment:
+      - MONGO_HOST=mongo
+      - MONGO_PORT=27017
+      - MONGO_DB=transflow_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=guest
+      - RABBITMQ_PASS=guest
+    depends_on:
+      - mongo
+      - redis
+      - rabbitmq
+      - app
+    networks:
+      - transflow_network
+    restart: on-failure
+    command: sh -c "sleep 30 && faststream run src.consumer:app"
+
+networks:
+  transflow_network:
+    driver: bridge
+
+volumes:
+  mongo_data:
+  redis_data:
+  rabbitmq_data:
